@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>摸鱼生存战</title>
+    <style>
+      :root {
+        --bg-a: #c7f9cc;
+        --bg-b: #57cc99;
+        --panel: #173f35;
+        --text: #e8fff6;
+        --accent: #ffb703;
+        --danger: #e63946;
+        --ok: #2a9d8f;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        font-family: "Trebuchet MS", "PingFang SC", "Microsoft YaHei", sans-serif;
+        background:
+          radial-gradient(circle at 10% 15%, #f1faee 0 15%, transparent 16%),
+          radial-gradient(circle at 85% 70%, #ffd6a5 0 13%, transparent 14%),
+          linear-gradient(135deg, var(--bg-a), var(--bg-b));
+        color: var(--text);
+      }
+
+      .wrap {
+        width: min(92vw, 860px);
+      }
+
+      .hud {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        justify-content: space-between;
+        background: color-mix(in oklab, var(--panel), black 15%);
+        border: 2px solid color-mix(in oklab, var(--panel), white 20%);
+        border-radius: 14px;
+        padding: 10px 14px;
+        margin-bottom: 10px;
+      }
+
+      .hud-left {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+
+      .tag {
+        background: color-mix(in oklab, var(--panel), white 10%);
+        border-radius: 999px;
+        padding: 6px 10px;
+        font-size: 14px;
+      }
+
+      .actions {
+        display: flex;
+        gap: 8px;
+      }
+
+      button {
+        border: none;
+        border-radius: 10px;
+        padding: 8px 12px;
+        font-weight: 700;
+        cursor: pointer;
+        color: #1d3557;
+        background: #f1faee;
+      }
+
+      button.secondary {
+        background: #caf0f8;
+      }
+
+      canvas {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        display: block;
+        border-radius: 14px;
+        border: 2px solid color-mix(in oklab, var(--panel), white 20%);
+        background: linear-gradient(#8ecae6, #219ebc);
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
+      }
+
+      .tips {
+        margin-top: 10px;
+        color: #0b3b3b;
+        font-weight: 700;
+        text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+      }
+
+      @media (max-width: 640px) {
+        .tag {
+          font-size: 13px;
+        }
+
+        button {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <section class="hud">
+        <div class="hud-left">
+          <span class="tag">得分: <strong id="score">0</strong></span>
+          <span class="tag">生存: <strong id="time">0.0</strong>s</span>
+          <span class="tag">状态: <strong id="status">未开始</strong></span>
+        </div>
+        <div class="actions">
+          <button id="startBtn">开始摸鱼</button>
+          <button id="pauseBtn" class="secondary">暂停</button>
+        </div>
+      </section>
+      <canvas id="game" width="960" height="540"></canvas>
+      <div class="tips">操作: 方向键 / WASD 移动。吃咖啡+5分，躲开老板。每10秒老板会变多。</div>
+    </main>
+
+    <script>
+      const canvas = document.getElementById("game");
+      const ctx = canvas.getContext("2d");
+      const scoreEl = document.getElementById("score");
+      const timeEl = document.getElementById("time");
+      const statusEl = document.getElementById("status");
+      const startBtn = document.getElementById("startBtn");
+      const pauseBtn = document.getElementById("pauseBtn");
+
+      const state = {
+        running: false,
+        paused: false,
+        over: false,
+        score: 0,
+        time: 0,
+        keys: new Set(),
+        enemies: [],
+        coffee: null,
+        player: { x: 120, y: 270, r: 16, speed: 260 },
+        lastTs: 0,
+        spawnTimer: 0,
+        difficultyTimer: 0,
+        enemyCap: 2
+      };
+
+      function rand(min, max) {
+        return Math.random() * (max - min) + min;
+      }
+
+      function placeCoffee() {
+        state.coffee = {
+          x: rand(120, canvas.width - 80),
+          y: rand(50, canvas.height - 50),
+          r: 12
+        };
+      }
+
+      function reset() {
+        state.running = true;
+        state.paused = false;
+        state.over = false;
+        state.score = 0;
+        state.time = 0;
+        state.keys.clear();
+        state.enemies = [];
+        state.spawnTimer = 0;
+        state.difficultyTimer = 0;
+        state.enemyCap = 2;
+        state.player.x = 120;
+        state.player.y = canvas.height / 2;
+        placeCoffee();
+        statusEl.textContent = "摸鱼中";
+        scoreEl.textContent = "0";
+        timeEl.textContent = "0.0";
+      }
+
+      function spawnEnemy() {
+        const side = Math.floor(rand(0, 4));
+        const speed = rand(90, 180) + state.time * 1.5;
+        const r = rand(15, 22);
+        let x = 0;
+        let y = 0;
+
+        if (side === 0) {
+          x = -30;
+          y = rand(0, canvas.height);
+        } else if (side === 1) {
+          x = canvas.width + 30;
+          y = rand(0, canvas.height);
+        } else if (side === 2) {
+          x = rand(0, canvas.width);
+          y = -30;
+        } else {
+          x = rand(0, canvas.width);
+          y = canvas.height + 30;
+        }
+
+        state.enemies.push({ x, y, r, speed });
+      }
+
+      function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+      }
+
+      function dist(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y);
+      }
+
+      function drawFish(x, y) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = "#ffdd57";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 18, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-18, 0);
+        ctx.lineTo(-30, -9);
+        ctx.lineTo(-30, 9);
+        ctx.closePath();
+        ctx.fillStyle = "#ffd166";
+        ctx.fill();
+        ctx.fillStyle = "#2d3142";
+        ctx.beginPath();
+        ctx.arc(7, -3, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawBoss(x, y, r) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = "#264653";
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#f1faee";
+        ctx.fillRect(-r * 0.5, -r * 0.2, r, r * 0.18);
+        ctx.fillStyle = "#e63946";
+        ctx.fillRect(-r * 0.4, -r * 0.42, r * 0.8, r * 0.18);
+        ctx.restore();
+      }
+
+      function drawCoffee(x, y, r) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = "#6d4c41";
+        ctx.fillRect(-r, -r, r * 1.6, r * 1.8);
+        ctx.strokeStyle = "#fefae0";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-r, -r, r * 1.6, r * 1.8);
+        ctx.beginPath();
+        ctx.arc(r * 0.8, -r * 0.2, r * 0.5, -Math.PI / 2, Math.PI / 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function update(dt) {
+        const p = state.player;
+        let vx = 0;
+        let vy = 0;
+        if (state.keys.has("arrowleft") || state.keys.has("a")) vx -= 1;
+        if (state.keys.has("arrowright") || state.keys.has("d")) vx += 1;
+        if (state.keys.has("arrowup") || state.keys.has("w")) vy -= 1;
+        if (state.keys.has("arrowdown") || state.keys.has("s")) vy += 1;
+
+        if (vx !== 0 || vy !== 0) {
+          const mag = Math.hypot(vx, vy);
+          p.x += (vx / mag) * p.speed * dt;
+          p.y += (vy / mag) * p.speed * dt;
+        }
+
+        p.x = clamp(p.x, p.r, canvas.width - p.r);
+        p.y = clamp(p.y, p.r, canvas.height - p.r);
+
+        state.spawnTimer += dt;
+        state.difficultyTimer += dt;
+        if (state.spawnTimer >= 0.9 && state.enemies.length < state.enemyCap) {
+          state.spawnTimer = 0;
+          spawnEnemy();
+        }
+        if (state.difficultyTimer >= 10) {
+          state.difficultyTimer = 0;
+          state.enemyCap += 1;
+          state.score += 8;
+        }
+
+        state.enemies.forEach((e) => {
+          const dx = p.x - e.x;
+          const dy = p.y - e.y;
+          const mag = Math.hypot(dx, dy) || 1;
+          e.x += (dx / mag) * e.speed * dt;
+          e.y += (dy / mag) * e.speed * dt;
+        });
+
+        if (state.coffee && dist(p, state.coffee) <= p.r + state.coffee.r) {
+          state.score += 5;
+          state.coffee.x = rand(40, canvas.width - 40);
+          state.coffee.y = rand(40, canvas.height - 40);
+        }
+
+        const hit = state.enemies.some((e) => dist(e, p) <= e.r + p.r - 2);
+        if (hit) {
+          state.running = false;
+          state.over = true;
+          statusEl.textContent = "被老板抓包";
+          startBtn.textContent = "再摸一次";
+        }
+
+        state.time += dt;
+        state.score += dt * 1.6;
+        scoreEl.textContent = Math.floor(state.score).toString();
+        timeEl.textContent = state.time.toFixed(1);
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        for (let i = 0; i < 36; i++) {
+          const x = (i * 57 + state.time * 9) % (canvas.width + 30) - 15;
+          const y = (i * 93) % canvas.height;
+          ctx.fillStyle = "rgba(255,255,255,0.18)";
+          ctx.fillRect(x, y, 20, 2);
+        }
+
+        if (state.coffee) {
+          drawCoffee(state.coffee.x, state.coffee.y, state.coffee.r);
+        }
+        state.enemies.forEach((e) => drawBoss(e.x, e.y, e.r));
+        drawFish(state.player.x, state.player.y);
+
+        if (!state.running) {
+          ctx.fillStyle = "rgba(10, 30, 40, 0.45)";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = "#f1faee";
+          ctx.textAlign = "center";
+          ctx.font = "bold 48px Trebuchet MS";
+          if (state.over) {
+            ctx.fillText("摸鱼失败", canvas.width / 2, canvas.height / 2 - 20);
+            ctx.font = "bold 26px Trebuchet MS";
+            ctx.fillText(
+              "最终得分: " + Math.floor(state.score),
+              canvas.width / 2,
+              canvas.height / 2 + 28
+            );
+          } else if (state.paused) {
+            ctx.fillText("已暂停", canvas.width / 2, canvas.height / 2);
+          } else {
+            ctx.fillText("摸鱼生存战", canvas.width / 2, canvas.height / 2 - 10);
+            ctx.font = "bold 24px Trebuchet MS";
+            ctx.fillText("点击“开始摸鱼”进入游戏", canvas.width / 2, canvas.height / 2 + 28);
+          }
+        }
+      }
+
+      function loop(ts) {
+        if (!state.lastTs) state.lastTs = ts;
+        const dt = Math.min((ts - state.lastTs) / 1000, 0.033);
+        state.lastTs = ts;
+
+        if (state.running && !state.paused) {
+          update(dt);
+        }
+        draw();
+        requestAnimationFrame(loop);
+      }
+
+      window.addEventListener("keydown", (e) => {
+        const key = e.key.toLowerCase();
+        if (["arrowleft", "arrowright", "arrowup", "arrowdown", "w", "a", "s", "d"].includes(key)) {
+          e.preventDefault();
+          state.keys.add(key);
+        }
+        if (key === " ") {
+          e.preventDefault();
+          if (state.running) {
+            state.paused = !state.paused;
+            statusEl.textContent = state.paused ? "暂停中" : "摸鱼中";
+          }
+        }
+      });
+
+      window.addEventListener("keyup", (e) => {
+        state.keys.delete(e.key.toLowerCase());
+      });
+
+      startBtn.addEventListener("click", () => {
+        reset();
+        startBtn.textContent = "重开";
+      });
+
+      pauseBtn.addEventListener("click", () => {
+        if (!state.running) return;
+        state.paused = !state.paused;
+        statusEl.textContent = state.paused ? "暂停中" : "摸鱼中";
+      });
+
+      placeCoffee();
+      draw();
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>
